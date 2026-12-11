@@ -247,7 +247,7 @@ function nebulaSpot(r) {
   return new THREE.Vector3(q * Math.cos(a) * rad, z * rad * 0.9, q * Math.sin(a) * rad);
 }
 
-const GIFT_A = 3.6, GIFT_B = 3.0;
+let GIFT_A = 3.6, GIFT_B = 3.0; // 礼物环半轴(世界单位);竖屏手机上由 layoutNebula 按可用区域重算
 
 // 星云漫游:照片和礼物都排在「正对镜头的平面」里(像礼物环一样),
 // 用 Vogel 螺旋铺开,再迭代推开重叠;放不下就整体缩小一点。
@@ -257,8 +257,14 @@ function layoutNebula() {
   if (!items.length) return;
   const D = distBase * MODES.nebula.zoom;
   const HH = D * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), HW = HH * camera.aspect;
-  const Ax = (wide ? 0.44 : 0.82) * HW, Ay = (wide ? 0.76 : 0.42) * HH, pad = 0.14; // 桌面:左有标题、右有手势面板,中间留给它们
-  const ps = wide ? 1.1 : 1.3;                       // 星云里照片的显示比例
+  const ps = wide ? 1.1 : 1.6;                       // 星云里照片的显示比例
+  let Ax = 0.44 * HW, Ay = 0.76 * HH; const pad = 0.14; // 桌面:左有标题、右有手势面板,中间留给它们
+  GIFT_A = 3.6; GIFT_B = 3.0;
+  if (band) { // 手机:标题以下、底部按钮以上整块都能用(view offset 已把这一带的中心放到画面中心)
+    const bh = HH * band.h / (innerHeight / 2);           // 可用带的半高(世界单位)
+    Ax = 0.93 * HW; Ay = Math.max(1, bh - 0.5 * ps);
+    GIFT_A = Math.min(0.86 * HW, 3.6); GIFT_B = Math.max(2.2, bh - 0.82);
+  }
   const base = items.map((it) => it.type === 'gift' ? [0.62, 0.62] : [0.39 * ps, 0.465 * ps]);
   const N = items.length;
   for (let attempt = 0; attempt < 10; attempt++) {
@@ -340,9 +346,10 @@ function updateGiftCount() {
 
 // ───────────────────────── 模式 / 状态 ─────────────────────────
 const MODES = {
-  tree: { n: '01 / 03', name: 'THE WISHING TREE', zoom: wide ? 0.88 : 0.92 },
-  nebula: { n: '02 / 03', name: 'NEBULA DRIFT', zoom: wide ? 1.04 : 1.3 },
-  gifts: { n: '03 / 03', name: 'FIND THE GIFTS', zoom: wide ? 1.04 : 1.3 },
+  // 窄屏(竖屏手机)横向有余、纵向紧张:镜头再拉近一些,让树/星云/礼物环占满可用高度
+  tree: { n: '01 / 03', name: 'THE WISHING TREE', zoom: wide ? 0.88 : 0.76 },
+  nebula: { n: '02 / 03', name: 'NEBULA DRIFT', zoom: wide ? 1.04 : 0.95 },
+  gifts: { n: '03 / 03', name: 'FIND THE GIFTS', zoom: wide ? 1.04 : 0.95 },
 };
 let mode = 'tree';
 let mix = 0, gmix = 0;
@@ -364,6 +371,7 @@ function toast(msg) {
 }
 
 // ───────────────────────── 相机与交互 ─────────────────────────
+let band = null; // 手机竖屏:{h: 可用带半高(px)};桌面为 null
 let yaw = 0.6, yawVel = 0, pitch = 0.2, userZoom = 1, zoomCur = 1, distBase = 16;
 let lastInteract = -10;
 const pointers = new Map();
@@ -381,9 +389,24 @@ function resize() {
   const dV = 4.3 / Math.tan(vfov / 2) / 0.86; // 树高(约 7.4)占画面高度的 ~72%,给底部按钮留出空间
   const dH = 3.9 / Math.tan(hfov / 2) / 0.86;
   distBase = Math.max(dV, dH);
-  // 窄屏时文字压在上方,把树往下挪一点
-  const shift = w < 900 ? h * 0.1 : 0;
+  // 窄屏时文字压在上方、按钮压在下方:量出中间这条可用带,把画面中心挪到带的中心,树/星云/礼物环都按这条带来放大
+  band = null;
+  let shift = 0;
+  if (w < 900) {
+    const top = document.querySelector('.story')?.getBoundingClientRect().bottom ?? h * 0.27;
+    const dock = document.querySelector('.mode-dock')?.getBoundingClientRect().top ?? h * 0.86;
+    const tg = document.querySelector('#mobile-gesture-toggle')?.getBoundingClientRect();
+    const bt = top + 4, bb = Math.min(dock, tg && tg.width ? tg.top : dock) - 8; // 摄像头手势按钮悬在右下,别让东西压在它下面
+    if (bb - bt > 160) { band = { h: (bb - bt) / 2 }; shift = (bt + bb) / 2 - h / 2; }
+    else shift = h * 0.043;
+  }
   camera.setViewOffset(w, h, 0, -shift, w, h);
+  if (band) { // 树:高度占满可用带,但宽度不要比屏幕宽太多(外圈灯带可以略微出界)
+    const ppu1 = h / (2 * Math.tan(vfov / 2)) / distBase;   // zoom=1 时每世界单位的像素数
+    const zV = 7.2 * ppu1 / (band.h * 2 * 0.98);
+    const zH = 3.3 / (3.9 / 0.86);
+    MODES.tree.zoom = Math.max(zV, zH);
+  } else MODES.tree.zoom = wide ? 0.88 : 0.76;
   camera.updateProjectionMatrix();
   layoutNebula();
   const scale = (h * pr) / (2 * Math.tan(vfov / 2));
@@ -450,7 +473,7 @@ function pick(px, py, radiusBoost = 0) {
   const pxPerUnit = H / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
   let best = null, bestD = 1e9;
   for (const it of items) {
-    if (it.opened || it.alpha < 0.45) continue;
+    if (it.alpha < 0.45) continue;
     const s = itemScreen(it, W, H);
     if (!s) continue;
     const unit = it.type === 'gift' ? it.obj.scale.x : it.size * it.obj.scale.x;
@@ -467,7 +490,7 @@ function hover(x, y) {
   if (it) {
     tip.hidden = false;
     tip.style.left = x + 'px'; tip.style.top = y + 'px';
-    tip.textContent = it.type === 'gift' ? '✧ 一份礼物 · 点击拆开' : '✧ 一张照片';
+    tip.textContent = it.type === 'gift' ? (it.opened ? '✧ 已拆开的礼物 · 点击重看' : '✧ 一份礼物 · 点击拆开') : '✧ 一张照片';
   } else tip.hidden = true;
 }
 function clickAt(x, y, type) {
@@ -488,15 +511,15 @@ function activate(it) {
 function openGift(it) {
   currentGift = it;
   music.chime();
+  // 礼物拆开后留在原处不消失,只记一笔“已拆”;再次点击可重看卡片
   giftsOpened.add(it.i);
   it.opened = true;
-  it.obj.visible = false;
   updateGiftCount();
   const g = it.data;
   const total = config.gifts.length;
   $('gift-title').textContent = g.title;
   $('gift-message').textContent = g.message;
-  $('gift-counter').textContent = `第 ${giftsOpened.size} 份 · 共 ${total} 份`;
+  $('gift-counter').textContent = `第 ${[...giftsOpened].indexOf(it.i) + 1} 份 · 共 ${total} 份`;
   $('gift-signature').textContent = (config.signature || '') + (config.sender ? `  —— ${config.sender}` : '');
   const vis = $('gift-visual');
   vis.replaceChildren();
@@ -526,9 +549,9 @@ function openRandomGift() {
   let left = items.filter((x) => x.type === 'gift' && !x.opened);
   if (!left.length) {
     giftsOpened = new Set();
-    items.forEach((x) => { if (x.type === 'gift') { x.opened = false; x.obj.visible = true; } });
+    items.forEach((x) => { if (x.type === 'gift') x.opened = false; });
     updateGiftCount();
-    toast('新的一轮,把礼物重新藏好了');
+    toast('新的一轮,重新开始拆礼物');
     left = items.filter((x) => x.type === 'gift');
   }
   if (left.length) openGift(left[Math.floor(Math.random() * left.length)]);
