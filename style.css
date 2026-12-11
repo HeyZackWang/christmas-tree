@@ -23,9 +23,9 @@ body.immersive .interface *{pointer-events:none!important}
 .brand-star{font-size:42px;font-weight:200;line-height:1;color:var(--gold)}
 .brand small{display:block;font-family:Arial,sans-serif;font-size:8px;letter-spacing:2.7px;margin-top:5px;color:#a9aaa0}
 .header-actions{display:flex;align-items:center;gap:14px}
-.icon-button{width:38px;height:38px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;background:var(--glass);backdrop-filter:blur(8px);transition:.25s}
+.icon-button{width:38px;height:38px;padding:0;border-radius:50%;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;background:var(--glass);backdrop-filter:blur(8px);transition:.25s}
 .icon-button:hover{border-color:var(--gold);color:var(--gold)}
-.icon-button svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.icon-button svg{display:block;flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 .icon-button.on{color:var(--gold);border-color:var(--gold);box-shadow:0 0 18px rgba(216,182,122,.3)}
 
 .story{position:fixed;left:48px;top:50%;transform:translateY(-50%);max-width:340px;z-index:3;pointer-events:none}
@@ -42,6 +42,7 @@ h1 em{color:var(--gold);font-style:italic}
 .gesture-panel{position:fixed;right:44px;top:50%;transform:translateY(-50%);width:292px;max-height:calc(100vh - 190px);overflow:auto;z-index:3;padding:20px 20px 16px;border:1px solid var(--line);border-radius:20px;background:var(--glass);backdrop-filter:blur(14px);scrollbar-width:thin}
 .panel-heading{display:flex;align-items:center;gap:10px;font-size:15px;letter-spacing:3px}
 .tiny-star{color:var(--gold)}
+.panel-close{display:none;margin-left:10px;width:30px;height:30px;padding:0;align-items:center;justify-content:center;border-radius:50%;border:1px solid var(--line);font-size:18px;line-height:1;color:var(--muted)}
 .status-dot{margin-left:auto;width:7px;height:7px;border-radius:50%;background:#55606a}
 .status-dot.on{background:#93d4b0;box-shadow:0 0 10px #93d4b0}
 .status-dot.busy{background:var(--gold);animation:pulse 1s infinite}
@@ -96,7 +97,7 @@ dialog[open]{animation:pop .45s cubic-bezier(.2,.9,.3,1.2)}
 @keyframes pop{from{opacity:0;transform:translateY(18px) scale(.94)}}
 .gift-card,.photo-card{position:relative;width:min(440px,90vw);padding:34px 32px 28px;border-radius:24px;border:1px solid rgba(216,182,122,.35);background:linear-gradient(160deg,#111c24,#0b1218);box-shadow:0 30px 90px #000a,0 0 60px rgba(216,182,122,.12);text-align:center}
 .gift-card .eyebrow{justify-content:center;margin-bottom:16px}
-.close-button{position:absolute;right:14px;top:10px;width:34px;height:34px;font-size:24px;color:var(--muted);border-radius:50%}
+.close-button{position:absolute;right:14px;top:10px;width:34px;height:34px;padding:0;display:flex;align-items:center;justify-content:center;font-size:22px;line-height:1;color:var(--muted);border-radius:50%}
 .close-button:hover{color:var(--gold)}
 .gift-visual{display:grid;place-items:center;margin:4px auto 14px}
 .gift-visual img{max-width:100%;max-height:230px;border-radius:12px;border:6px solid #f0e9dc;box-shadow:0 10px 30px #0008}
@@ -141,6 +142,13 @@ dialog[open]{animation:pop .45s cubic-bezier(.2,.9,.3,1.2)}
   .mobile-gesture-toggle{display:block;position:fixed;right:18px;bottom:128px;z-index:5;padding:9px 14px;border-radius:99px;border:1px solid var(--line);background:var(--glass);font-size:12px;letter-spacing:1px}
   .gesture-panel{display:none;right:14px;left:14px;top:auto;bottom:178px;transform:none;width:auto;max-height:52vh;z-index:6}
   .gesture-panel.open{display:block}
+  .panel-close{display:inline-flex}
+  .gesture-panel.open .camera-preview{width:58%;margin-inline:auto}
+  /* 摄像头开着、面板收起:面板缩成右下角的小预览窗,树依然看得见 */
+  body.cam-on .gesture-panel:not(.open){display:block;left:auto;right:18px;bottom:176px;width:104px;max-height:none;padding:0;overflow:hidden;border-radius:14px;border-color:rgba(216,182,122,.5);backdrop-filter:none;background:#000}
+  body.cam-on .gesture-panel:not(.open)>:not(.camera-preview){display:none}
+  body.cam-on .gesture-panel:not(.open) .camera-preview{margin:0;border:0;border-radius:0}
+  body.cam-on .gesture-panel:not(.open) .camera-preview span{display:none}
   .feedback{top:70px}
 }
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}

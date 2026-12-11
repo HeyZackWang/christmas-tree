@@ -213,12 +213,17 @@ const loadImageOnce = (url) => new Promise((res, rej) => { const i = new Image()
 const loadImage = async (url) => { for (let k = 0; ; k++) { try { return await loadImageOnce(url); } catch (e) { if (k >= 2) throw e; await new Promise((r) => setTimeout(r, 400 * (k + 1))); } } };
 
 /** 汇总所有照片:仓库里预置的 + 访客在本机上传的 */
+// 树上的挂饰只需要 ~320px 的小图:photos/x.jpg → photos/thumb/x.jpg(没有就退回原图)。点开才加载大图。
+const thumbOf = (src) => src.replace(/(^|\/)photos\/([^/]+?)\.[^./]+$/i, '$1photos/thumb/$2.jpg');
 async function gatherPhotos() {
-  const out = [];
-  for (const p of config.photos || []) {
-    try { out.push({ ...makePolaroid(await loadImage(p.src), p.caption || ''), src: p.src, caption: p.caption || '', userId: null }); }
-    catch { console.warn('照片加载失败:', p.src); }
-  }
+  // 并行下载,而不是一张接一张(手机网络延迟高,串行会把延迟累加起来)
+  const preset = await Promise.all((config.photos || []).map(async (p) => {
+    let img;
+    try { img = await loadImage(p.thumb || thumbOf(p.src)); }
+    catch { try { img = await loadImage(p.src); } catch { console.warn('照片加载失败:', p.src); return null; } }
+    return { ...makePolaroid(img, p.caption || ''), src: p.src, caption: p.caption || '', userId: null };
+  }));
+  const out = preset.filter(Boolean);
   for (const u of await listPhotos()) {
     try {
       const bmp = await createImageBitmap(u.blob);
@@ -592,10 +597,15 @@ function toggleFullscreen() {
   else document.documentElement.requestFullscreen?.().catch(() => {});
 }
 $('fullscreen').addEventListener('click', toggleFullscreen);
-$('mobile-gesture-toggle').addEventListener('click', () => {
-  const open = $('gesture-panel').classList.toggle('open');
-  $('mobile-gesture-toggle').setAttribute('aria-expanded', String(open));
-});
+function setPanelOpen(open) {
+  $('gesture-panel').classList.toggle('open', open);
+  const t = $('mobile-gesture-toggle');
+  t.setAttribute('aria-expanded', String(open));
+  t.textContent = open ? '✕ 收起' : '✋ 摄像头手势';
+  if (open) prewarmModel();
+}
+$('mobile-gesture-toggle').addEventListener('click', () => setPanelOpen(!$('gesture-panel').classList.contains('open')));
+$('panel-close').addEventListener('click', () => setPanelOpen(false));
 addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
@@ -622,6 +632,36 @@ function setCamUI(state, text) {
   $('camera-toggle').classList.toggle('on', camOn);
 }
 
+// 手势模型约 8MB:用户一表现出兴趣(打开面板/点按钮)就开始预取,并显示进度;
+// 同时和系统的「允许使用摄像头」弹窗并行,不再排队等待。
+let modelPromise = null;
+function loadLandmarker(onProgress = () => {}) {
+  if (modelPromise) return modelPromise;
+  modelPromise = (async () => {
+    const wasmDir = new URL('../vendor/mediapipe/wasm', import.meta.url).href;
+    const modelUrl = new URL('../vendor/mediapipe/hand_landmarker.task', import.meta.url).href;
+    const modelBuf = (async () => {
+      const r = await fetch(modelUrl);
+      if (!r.ok) throw new Error('model ' + r.status);
+      const total = Number(r.headers.get('x-uncompressed-length')) || 7819105; // 解压后大小;gzip 下 content-length 不可信
+      const rd = r.body.getReader(); const chunks = []; let got = 0;
+      for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; onProgress(Math.min(0.99, got / total)); }
+      const buf = new Uint8Array(got); let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
+      return buf;
+    })();
+    const [{ FilesetResolver, HandLandmarker }, buf] = await Promise.all([import('../vendor/mediapipe/vision_bundle.mjs'), modelBuf]);
+    const fileset = await FilesetResolver.forVisionTasks(wasmDir);
+    const opts = { runningMode: 'VIDEO', numHands: 1, minHandDetectionConfidence: 0.55, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 };
+    try { return await HandLandmarker.createFromOptions(fileset, { ...opts, baseOptions: { modelAssetBuffer: buf, delegate: 'GPU' } }); }
+    catch { return await HandLandmarker.createFromOptions(fileset, { ...opts, baseOptions: { modelAssetBuffer: buf, delegate: 'CPU' } }); }
+  })();
+  modelPromise.catch(() => { modelPromise = null; }); // 失败后允许重试
+  return modelPromise;
+}
+const prewarmModel = () => { if (!landmarker && !modelPromise && !navigator.connection?.saveData) loadLandmarker(); };
+$('camera-toggle').addEventListener('pointerenter', prewarmModel, { once: true });
+$('camera-toggle').addEventListener('touchstart', prewarmModel, { once: true, passive: true });
+
 async function startCamera() {
   if (camBusy) return;
   if (!navigator.mediaDevices?.getUserMedia || !isSecureContext) {
@@ -629,24 +669,20 @@ async function startCamera() {
     return toast('当前页面不是 HTTPS,无法开启摄像头');
   }
   camBusy = true;
-  setCamUI('busy', '正在唤醒手势识别…第一次需要加载约 8MB 的模型。');
+  setCamUI('busy', landmarker ? '正在打开摄像头…' : '正在唤醒手势识别…第一次需要加载约 8MB 的模型(只此一次)。');
+  const modelReady = landmarker ? Promise.resolve(landmarker) : loadLandmarker((f) => { if (camBusy) $('camera-description').textContent = `正在加载手势模型… ${Math.round(f * 100)}%(只此一次)`; });
   try {
     camStream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
     video.srcObject = camStream;
     await video.play();
-    if (!landmarker) {
-      const { FilesetResolver, HandLandmarker } = await import('../vendor/mediapipe/vision_bundle.mjs');
-      const fileset = await FilesetResolver.forVisionTasks(new URL('../vendor/mediapipe/wasm', import.meta.url).href);
-      const base = { modelAssetPath: new URL('../vendor/mediapipe/hand_landmarker.task', import.meta.url).href };
-      const opts = { runningMode: 'VIDEO', numHands: 1, minHandDetectionConfidence: 0.55, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 };
-      try { landmarker = await HandLandmarker.createFromOptions(fileset, { ...opts, baseOptions: { ...base, delegate: 'GPU' } }); }
-      catch { landmarker = await HandLandmarker.createFromOptions(fileset, { ...opts, baseOptions: { ...base, delegate: 'CPU' } }); }
-    }
+    landmarker = await modelReady;
     camOn = true;
     engine.reset();
     $('camera-preview').hidden = false;
-    setCamUI('on', '把手放进画面里,试试左边列表里的手势。');
-    if (innerWidth <= 900) $('gesture-panel').classList.add('open');
+    document.body.classList.add('cam-on');
+    setCamUI('on', '把手放进画面里,试试下面的手势。');
+    // 手机上:面板收起,预览缩成角落里的小窗,不再盖住整个屏幕
+    if (innerWidth <= 900) setPanelOpen(false);
   } catch (err) {
     console.error(err);
     stopCamera();
@@ -661,9 +697,11 @@ function stopCamera() {
   camStream = null;
   video.srcObject = null;
   $('camera-preview').hidden = true;
+  document.body.classList.remove('cam-on');
   cursorEl.hidden = true;
   engine.reset();
   setCamUI('off', '伸出手,与星光相遇。');
+  if (innerWidth <= 900) setPanelOpen(false);
 }
 $('camera-toggle').addEventListener('click', () => (camOn ? stopCamera() : startCamera()));
 
@@ -849,7 +887,7 @@ function frame() {
 
 // ───────────────────────── 启动 ─────────────────────────
 if (config.recipient) $('recipient-line').textContent = `FOR ${config.recipient}`;
-await buildItems();
 requestAnimationFrame(frame);
+await buildItems();
 
 window.xmas = { camera, setMode, setTheme: (k) => applyTheme(k, true), openRandomGift, lightCeremony, engine, get mode() { return mode; }, get items() { return items; }, get yaw() { return yaw; }, set yaw(v) { yaw = v; }, handleGesture };
